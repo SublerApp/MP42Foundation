@@ -446,47 +446,67 @@ static void logCallback(MP4LogLevel loglevel, const char *fmt, va_list ap) {
 
 #pragma mark - Editing
 
+- (void)prepareTrackForInsertion:(MP42Track *)track
+{
+    track.undo = self.undo;
+    track.sourceId = track.trackId;
+    track.trackId = 0;
+    track.muxed = NO;
+    track.edited = YES;
+
+    track.language = track.language;
+    track.name = track.name;
+    if ([track isMemberOfClass:[MP42ChapterTrack class]]) {
+        for (id previousTrack in self.itracks)
+            if ([previousTrack isMemberOfClass:[MP42ChapterTrack class]]) {
+                [self.itracks removeObject:previousTrack];
+                break;
+            }
+    }
+
+    if (trackNeedConversion(track.format) && ![track isMemberOfClass:[MP42ChapterTrack class]]) {
+        NSAssert(track.conversionSettings, @"Missing conversion settings");
+    }
+
+    if ([track isMemberOfClass:[MP42AudioTrack class]]) {
+        MP42AudioTrack *audioTrack = (MP42AudioTrack *)track;
+        MP42Track *fallbackTrack = audioTrack.fallbackTrack;
+        if (fallbackTrack && ![self.itracks containsObject:fallbackTrack]) {
+            audioTrack.fallbackTrack = nil;
+        }
+    }
+
+    if ([track isMemberOfClass:[MP42ChapterTrack class]]) {
+        track.duration = self.duration;
+    }
+
+}
+
 - (void)addTrack:(MP42Track *)track {
     NSAssert(self.status != MP42StatusWriting, @"Unsupported operation: trying to add a track while the file is open for writing");
     NSAssert(![self.itracks containsObject:track], @"Unsupported operation: trying to add a track that is already present.");
 
+    [[self.undo prepareWithInvocationTarget:self] removeTracks:@[track]];
+
     if (!(self.undo.isUndoing || self.undo.isRedoing)) {
-        track.sourceId = track.trackId;
-        track.trackId = 0;
-        track.muxed = NO;
-        track.edited = YES;
-
-        track.language = track.language;
-        track.name = track.name;
-        if ([track isMemberOfClass:[MP42ChapterTrack class]]) {
-            for (id previousTrack in self.itracks)
-                if ([previousTrack isMemberOfClass:[MP42ChapterTrack class]]) {
-                    [self.itracks removeObject:previousTrack];
-                    break;
-                }
-        }
-
-        if (trackNeedConversion(track.format) && ![track isMemberOfClass:[MP42ChapterTrack class]]) {
-            NSAssert(track.conversionSettings, @"Missing conversion settings");
-        }
-
-        if ([track isMemberOfClass:[MP42AudioTrack class]]) {
-            MP42AudioTrack *audioTrack = (MP42AudioTrack *)track;
-            MP42Track *fallbackTrack = audioTrack.fallbackTrack;
-            if (fallbackTrack && ![self.itracks containsObject:fallbackTrack]) {
-                audioTrack.fallbackTrack = nil;
-            }
-        }
-
-        if ([track isMemberOfClass:[MP42ChapterTrack class]]) {
-            track.duration = self.duration;
-        }
+        [self prepareTrackForInsertion:track];
     }
 
-    track.undo = self.undo;
+    [self.itracks addObject:track];
+}
+
+- (void)insertTrack:(MP42Track *)track atIndex:(NSUInteger)index
+{
+    NSAssert(self.status != MP42StatusWriting, @"Unsupported operation: trying to add a track while the file is open for writing");
+    NSAssert(![self.itracks containsObject:track], @"Unsupported operation: trying to add a track that is already present.");
 
     [[self.undo prepareWithInvocationTarget:self] removeTracks:@[track]];
-    [self.itracks addObject:track];
+
+    if (!(self.undo.isUndoing || self.undo.isRedoing)) {
+        [self prepareTrackForInsertion:track];
+    }
+
+    [self.itracks insertObject:track atIndex:index];
 }
 
 - (void)addToBeDeleted:(MP42Track *)track
@@ -501,73 +521,98 @@ static void logCallback(MP4LogLevel loglevel, const char *fmt, va_list ap) {
     [_tracksToBeDeleted removeObject:track];
 }
 
+- (void)prepareTrackForRemoval:(MP42Track *)track
+{
+    // track is muxed, it needs to be removed from the file
+    if (track.muxed) {
+        [self addToBeDeleted:track];
+    }
+
+    // Remove the reference
+    for (MP42Track *ref in self.itracks) {
+        if ([ref isMemberOfClass:[MP42AudioTrack class]]) {
+            MP42AudioTrack *a = (MP42AudioTrack *)ref;
+            if (a.fallbackTrack == track)
+                a.fallbackTrack = nil;
+            if (a.followsTrack == track)
+                a.followsTrack = nil;
+        }
+        if ([ref isMemberOfClass:[MP42SubtitleTrack class]]) {
+            MP42SubtitleTrack *a = (MP42SubtitleTrack *)ref;
+            if (a.forcedTrack == track)
+                a.forcedTrack = nil;
+        }
+    }
+
+    if (track.importer && track.URL) {
+        if (self.importers[track.URL.path]) {
+            track.importer = self.importers[track.URL.path];
+        } else {
+            self.importers[track.URL.path] = track.importer;
+        }
+    }
+}
+
 - (void)removeTracks:(NSArray<MP42Track *> *)tracks {
     NSAssert(self.status != MP42StatusWriting, @"Unsupported operation: trying to remove a track while the file is open for writing");
 
     if (!(self.undo.isUndoing || self.undo.isRedoing)) {
         for (MP42Track *track in tracks) {
-            // track is muxed, it needs to be removed from the file
-            if (track.muxed) {
-                [self addToBeDeleted:track];
-            }
-
-            // Remove the reference
-            for (MP42Track *ref in self.itracks) {
-                if ([ref isMemberOfClass:[MP42AudioTrack class]]) {
-                    MP42AudioTrack *a = (MP42AudioTrack *)ref;
-                    if (a.fallbackTrack == track)
-                        a.fallbackTrack = nil;
-                    if (a.followsTrack == track)
-                        a.followsTrack = nil;
-                }
-                if ([ref isMemberOfClass:[MP42SubtitleTrack class]]) {
-                    MP42SubtitleTrack *a = (MP42SubtitleTrack *)ref;
-                    if (a.forcedTrack == track)
-                        a.forcedTrack = nil;
-                }
-            }
-
-            if (track.importer && track.URL) {
-                if (self.importers[track.URL.path]) {
-                    track.importer = self.importers[track.URL.path];
-                } else {
-                    self.importers[track.URL.path] = track.importer;
-                }
-            }
+            [self prepareTrackForRemoval:track];
         }
     }
 
-    for (MP42Track *track in tracks) {
-        [(MP42File *)[self.undo prepareWithInvocationTarget:self] addTrack:track];
+    for (MP42Track *track in tracks.reverseObjectEnumerator) {
+        NSUInteger index = [self.itracks indexOfObject:track];
+        [(MP42File *)[self.undo prepareWithInvocationTarget:self] insertTrack:track atIndex:index];
     }
 
     [self.itracks removeObjectsInArray:tracks];
 }
 
-- (void)moveTrackAtIndex:(NSUInteger)index toIndex:(NSUInteger)newIndex {
-    NSAssert(self.status != MP42StatusWriting, @"Unsupported operation: trying to move tracks while the file is open for writing");
-    id track = [self.itracks objectAtIndex:index];
+- (void)moveTracks:(NSArray<MP42Track *> *)tracks toIndex:(NSUInteger)index
+{
+    NSMutableArray<NSNumber *> *source = [NSMutableArray array];
+    NSMutableArray<NSNumber *> *dest = [NSMutableArray array];
 
-    [self.itracks removeObjectAtIndex:index];
-    if (newIndex > self.itracks.count || newIndex > index) {
-        newIndex--;
-    }
-    [self.itracks insertObject:track atIndex:newIndex];
-}
-
-- (void)moveTracks:(NSArray<MP42Track *> *)tracks toIndex:(NSUInteger)index {
-    NSAssert(self.status != MP42StatusWriting, @"Unsupported operation: trying to move tracks while the file is open for writing");
-
-    for (id track in tracks.reverseObjectEnumerator) {
-        NSUInteger sourceIndex = [self.itracks indexOfObject:track];
+    for (id object in tracks.reverseObjectEnumerator)
+    {
+        NSUInteger sourceIndex = [self.itracks indexOfObject:object];
         [self.itracks removeObjectAtIndex:sourceIndex];
 
-        if (sourceIndex < index) {
+        if (sourceIndex < index)
+        {
             index--;
         }
 
-        [self.itracks insertObject:track atIndex:index];
+        [self.itracks insertObject:object atIndex:index];
+
+        [source addObject:@(index)];
+        [dest addObject:@(sourceIndex)];
     }
+
+    [[self.undo prepareWithInvocationTarget:self] moveTracksAtIndexes:source toIndexes:dest];
+}
+
+- (void)moveTracksAtIndexes:(NSArray<NSNumber *> *)indexes toIndexes:(NSArray<NSNumber *> *)destIndexes
+{
+    NSMutableArray<NSNumber *> *newSource = [NSMutableArray array];
+    NSMutableArray<NSNumber *> *newDest = [NSMutableArray array];
+
+    for (NSInteger idx = indexes.count - 1; idx >= 0; idx--)
+    {
+        NSUInteger sourceIndex = [indexes[idx] integerValue];
+        NSUInteger destIndex = [destIndexes[idx] integerValue];
+
+        [newSource addObject:@(destIndex)];
+        [newDest addObject:@(sourceIndex)];
+
+        id obj = [self.itracks objectAtIndex:sourceIndex];
+        [self.itracks removeObjectAtIndex:sourceIndex];
+        [self.itracks insertObject:obj atIndex:destIndex];
+    }
+
+    [[self.undo prepareWithInvocationTarget:self] moveTracksAtIndexes:newSource toIndexes:newDest];
 }
 
 - (void)organizeAlternateGroupsForMediaTypes:(NSArray *)mediaTypes withGroupID:(NSUInteger)groupID {
