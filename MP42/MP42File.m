@@ -933,20 +933,21 @@ static void logCallback(MP4LogLevel loglevel, const char *fmt, va_list ap) {
     if (self.hasFileRepresentation) {
         __block BOOL noErr = YES;
 
+        NSURL *sourceURL = url;
+        NSURL *workURL = url;
+        NSFileManager *fileManager = [[NSFileManager alloc] init];
+
         if (![self.URL isEqualTo:url]) {
             __block _Atomic int32_t done = 0;
             dispatch_semaphore_t sem = dispatch_semaphore_create(0);
 
-            NSFileManager *fileManager = [[NSFileManager alloc] init];
+            workURL = [url URLByAppendingPathExtension:@"sublertemp"];
+
             unsigned long long originalFileSize = [[[fileManager attributesOfItemAtPath:self.URL.path error:NULL] valueForKey:NSFileSize] unsignedLongLongValue];
 
             dispatch_async(dispatch_get_global_queue(0, 0), ^{
                 NSError *localError;
-                noErr = [fileManager removeItemAtURL:url error:&localError];
-                if (!noErr && localError) {
-                    [_logger writeErrorToLog:localError];
-                }
-                noErr = [fileManager copyItemAtURL:self.URL toURL:url error:&localError];
+                noErr = [fileManager copyItemAtURL:self.URL toURL:workURL error:&localError];
                 if (!noErr && localError) {
                     [_logger writeErrorToLog:localError];
                 }
@@ -955,7 +956,7 @@ static void logCallback(MP4LogLevel loglevel, const char *fmt, va_list ap) {
             });
 
             while (!done) {
-                unsigned long long fileSize = [[[fileManager attributesOfItemAtPath:url.path error:NULL] valueForKey:NSFileSize] unsignedLongLongValue];
+                unsigned long long fileSize = [[[fileManager attributesOfItemAtPath:workURL.path error:NULL] valueForKey:NSFileSize] unsignedLongLongValue];
                 [self progressStatus:((double)fileSize / originalFileSize) * 100];
                 usleep(450000);
             }
@@ -963,8 +964,35 @@ static void logCallback(MP4LogLevel loglevel, const char *fmt, va_list ap) {
         }
 
         if (noErr) {
-            self.URL = url;
+            self.URL = workURL;
             success = [self updateMP4FileWithOptions:options error:outError];
+
+            if ([workURL isEqualTo:url] == NO && [workURL.pathExtension isEqualToString:@"sublertemp"])
+            {
+                if (success)
+                {
+                    NSError *localError;
+                    noErr = [fileManager removeItemAtURL:url error:&localError];
+                    if (!noErr && localError) {
+                        [_logger writeErrorToLog:localError];
+                    }
+                    noErr = [fileManager moveItemAtURL:workURL toURL:url error:&localError];
+                    if (!noErr && localError) {
+                        [_logger writeErrorToLog:localError];
+                    }
+
+                    self.URL = url;
+                }
+                else
+                {
+                    NSError *localError;
+                    noErr = [fileManager removeItemAtURL:workURL error:&localError];
+                    if (!noErr && localError) {
+                        [_logger writeErrorToLog:localError];
+                    }
+                    self.URL = sourceURL;
+                }
+            }
         }
         else {
             success = NO;
