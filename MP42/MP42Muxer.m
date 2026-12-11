@@ -538,7 +538,6 @@ MP42_OBJC_DIRECT_MEMBERS
             const uint8_t textColor[4] = { 255,255,255,255 };
             dstTrackId = MP4AddSubtitleTrack(_fileHandle, timeScale, videoSize.width, subSize.height);
 
-            MP4SetTrackDurationPerChunk(_fileHandle, dstTrackId, timeScale / 8);
             MP4SetTrackIntegerProperty(_fileHandle, dstTrackId, "tkhd.layer", -1);
 
             MP4SetTrackIntegerProperty(_fileHandle, dstTrackId, "mdia.minf.stbl.stsd.tx3g.horizontalJustification", 1);
