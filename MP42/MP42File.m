@@ -906,10 +906,10 @@ static void logCallback(MP4LogLevel loglevel, const char *fmt, va_list ap) {
     }
 }
 
-- (BOOL)writeToUrl:(NSURL *)url options:(nullable NSDictionary<NSString *, id> *)options error:(NSError * __autoreleasing *)outError {
+- (BOOL)writeToURL:(NSURL *)URL options:(nullable NSDictionary<NSString *, id> *)options error:(NSError * __autoreleasing *)outError {
     BOOL success = YES;
 
-    if (!url) {
+    if (!URL) {
         if (outError) {
             *outError = MP42Error(MP42LocalizedString(@"Invalid path.", @"error message"),
                                   MP42LocalizedString(@"The destination path cannot be empty.", @"error message"), 100);
@@ -920,7 +920,7 @@ static void logCallback(MP4LogLevel loglevel, const char *fmt, va_list ap) {
 
     for (MP42Track *track in self.tracks) {
         NSURL *sourceURL = track.URL.filePathURL;
-        if ([sourceURL isEqualTo:url]) {
+        if ([sourceURL isEqualTo:URL]) {
             if (outError) {
                 *outError = MP42Error(MP42LocalizedString(@"Invalid destination.", @"error"),
                                       MP42LocalizedString(@"Can't overwrite the source movie.", @"error message"), 100);
@@ -933,15 +933,15 @@ static void logCallback(MP4LogLevel loglevel, const char *fmt, va_list ap) {
     if (self.hasFileRepresentation) {
         __block BOOL noErr = YES;
 
-        NSURL *sourceURL = url;
-        NSURL *workURL = url;
+        NSURL *sourceURL = URL;
+        NSURL *workURL = URL;
         NSFileManager *fileManager = [[NSFileManager alloc] init];
 
-        if (![self.URL isEqualTo:url]) {
+        if (![self.URL isEqualTo:URL]) {
             __block _Atomic int32_t done = 0;
             dispatch_semaphore_t sem = dispatch_semaphore_create(0);
 
-            workURL = [url URLByAppendingPathExtension:@"sublertemp"];
+            workURL = [URL URLByAppendingPathExtension:@"sublertemp"];
 
             unsigned long long originalFileSize = [[[fileManager attributesOfItemAtPath:self.URL.path error:NULL] valueForKey:NSFileSize] unsignedLongLongValue];
 
@@ -967,21 +967,21 @@ static void logCallback(MP4LogLevel loglevel, const char *fmt, va_list ap) {
             self.URL = workURL;
             success = [self updateMP4FileWithOptions:options error:outError];
 
-            if ([workURL isEqualTo:url] == NO && [workURL.pathExtension isEqualToString:@"sublertemp"])
+            if ([workURL isEqualTo:URL] == NO && [workURL.pathExtension isEqualToString:@"sublertemp"])
             {
                 if (success)
                 {
                     NSError *localError;
-                    noErr = [fileManager removeItemAtURL:url error:&localError];
+                    noErr = [fileManager removeItemAtURL:URL error:&localError];
                     if (!noErr && localError) {
                         [_logger writeErrorToLog:localError];
                     }
-                    noErr = [fileManager moveItemAtURL:workURL toURL:url error:&localError];
+                    noErr = [fileManager moveItemAtURL:workURL toURL:URL error:&localError];
                     if (!noErr && localError) {
                         [_logger writeErrorToLog:localError];
                     }
 
-                    self.URL = url;
+                    self.URL = URL;
                 }
                 else
                 {
@@ -1004,7 +1004,7 @@ static void logCallback(MP4LogLevel loglevel, const char *fmt, va_list ap) {
         }
     }
     else {
-        self.URL = url;
+        self.URL = URL;
 
         NSString *fileExtension = self.URL.pathExtension;
         char *majorBrand = "mp42";

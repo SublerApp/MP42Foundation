@@ -184,7 +184,7 @@ typedef void (^MP42FileProgressHandler)(double progress);
  *
  *  @return YES if the movie file was successfully created, NO otherwise.
  */
-- (BOOL)writeToUrl:(NSURL *)url options:(nullable NSDictionary<NSString *, id> *)options error:(NSError * __autoreleasing *)outError;
+- (BOOL)writeToURL:(NSURL *)URL options:(nullable NSDictionary<NSString *, id> *)options error:(NSError * __autoreleasing *)outError;
 
 /**
  *  Updates a MP42File object.
