@@ -432,9 +432,17 @@ typedef struct MP4DemuxHelper {
     MP4TrackId dstTrackId = track.trackId;
     
     MP4Duration trackDuration = 0;
+    uint32_t srcTimeScale = MP4GetTrackTimeScale(_fileHandle, srcTrackId);
+    uint32_t dstTimeScale = MP4GetTrackTimeScale(dstFileHandle, dstTrackId);
     uint32_t i = 1, trackEditCount = MP4GetTrackNumberOfEdits(_fileHandle, srcTrackId);
     while (i <= trackEditCount) {
         MP4Timestamp editMediaStart = MP4GetTrackEditMediaStart(_fileHandle, srcTrackId, i);
+        // An audio track converted to a lower sample rate has a different time scale
+        if (track.mediaType == kMP42MediaType_Audio && track.conversionSettings &&
+            srcTimeScale && srcTimeScale != dstTimeScale &&
+            editMediaStart != (uint32_t)-1 && editMediaStart != (uint64_t)-1) {
+            editMediaStart = (editMediaStart * dstTimeScale + srcTimeScale / 2) / srcTimeScale;
+        }
         MP4Duration editDuration = MP4ConvertFromMovieDuration(_fileHandle,
                                                                MP4GetTrackEditDuration(_fileHandle, srcTrackId, i),
                                                                MP4GetTimeScale(dstFileHandle));
