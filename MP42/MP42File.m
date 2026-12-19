@@ -25,6 +25,13 @@ NSString * const MP42ChaptersPreviewPosition = @"MP42ChaptersPreviewPosition";
 NSString * const MP42CustomChaptersPreviewTrack = @"MP42CustomChaptersPreview";
 NSString * const MP42ForceHvc1 = @"MP42ForceHvc1";
 
+static NSError *MP42WriteError(void)
+{
+    return MP42Error(MP42LocalizedString(@"The file could not be saved.", @"error message"),
+                     MP42LocalizedString(@"An error occurred while writing the file. Check that the destination disk has enough free space and is still connected.", @"error message"),
+                     103);
+}
+
 /**
  *  MP42Status
  */
@@ -937,6 +944,8 @@ static void logCallback(MP4LogLevel loglevel, const char *fmt, va_list ap) {
         NSURL *workURL = URL;
         NSFileManager *fileManager = [[NSFileManager alloc] init];
 
+        __block NSError *copyError = nil;
+
         if (![self.URL isEqualTo:URL]) {
             __block _Atomic int32_t done = 0;
             dispatch_semaphore_t sem = dispatch_semaphore_create(0);
@@ -949,6 +958,7 @@ static void logCallback(MP4LogLevel loglevel, const char *fmt, va_list ap) {
                 NSError *localError;
                 noErr = [fileManager copyItemAtURL:self.URL toURL:workURL error:&localError];
                 if (!noErr && localError) {
+                    copyError = localError;
                     [_logger writeErrorToLog:localError];
                 }
                 done = 1;
@@ -996,10 +1006,19 @@ static void logCallback(MP4LogLevel loglevel, const char *fmt, va_list ap) {
         }
         else {
             success = NO;
+
+            // The copy failed, for example because the disk is full:
+            // remove the partial copy and report why it failed
+            [fileManager removeItemAtURL:workURL error:NULL];
+
             if (outError) {
-                *outError = MP42Error(MP42LocalizedString(@"The file could not be saved.", @"error message"),
-                                      MP42LocalizedString(@"You do not have sufficient permissions for this operation.", @"error message"), 101);
-                [_logger writeErrorToLog:*outError];
+                if (copyError) {
+                    *outError = copyError;
+                } else {
+                    *outError = MP42Error(MP42LocalizedString(@"The file could not be saved.", @"error message"),
+                                          MP42LocalizedString(@"You do not have sufficient permissions for this operation.", @"error message"), 101);
+                    [_logger writeErrorToLog:*outError];
+                }
             }
         }
     }
@@ -1143,7 +1162,7 @@ static void logCallback(MP4LogLevel loglevel, const char *fmt, va_list ap) {
     }
 
     [self.muxer setup:outError];
-    [self.muxer work];
+    BOOL muxed = [self.muxer work];
     self.muxer = nil;
 
     // Remove the unsupported tracks from the array of the tracks
@@ -1167,6 +1186,15 @@ static void logCallback(MP4LogLevel loglevel, const char *fmt, va_list ap) {
 #endif
     [self.importers removeAllObjects];
 
+    if (!muxed) {
+        [self stopWriting];
+        if (outError) {
+            *outError = MP42WriteError();
+            [_logger writeErrorToLog:*outError];
+        }
+        return NO;
+    }
+
     // Update moov atom
     updateMoovDuration(self.fileHandle);
     updateMajorBrand(self.fileHandle, self.URL);
@@ -1188,9 +1216,14 @@ static void logCallback(MP4LogLevel loglevel, const char *fmt, va_list ap) {
     // Close the mp4 file handle
     if (![self stopWriting]) {
         if (outError) {
-            *outError = MP42Error(MP42LocalizedString(@"File excedes 4 GB.", @"error message"),
-                                  MP42LocalizedString(@"The file is bigger than 4 GB, but it was created with 32bit data chunk offset.\nSelect 64bit data chunk offset in the save panel.", @"error message"),
-                                  102);
+            unsigned long long fileSize = [[NSFileManager.defaultManager attributesOfItemAtPath:self.URL.path error:NULL] fileSize];
+            if (fileSize > UINT32_MAX && ![options[MP4264BitData] boolValue]) {
+                *outError = MP42Error(MP42LocalizedString(@"File excedes 4 GB.", @"error message"),
+                                      MP42LocalizedString(@"The file is bigger than 4 GB, but it was created with 32bit data chunk offset.\nSelect 64bit data chunk offset in the save panel.", @"error message"),
+                                      102);
+            } else {
+                *outError = MP42WriteError();
+            }
             [_logger writeErrorToLog:*outError];
         }
         return NO;
