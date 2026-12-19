@@ -34,11 +34,10 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly) UInt32 outputLayoutSize;
 @property (nonatomic, readonly) AudioStreamBasicDescription outputFormat;
 
-/// Number of frames dropped at the start of the stream: the initial
-/// padding, the Opus pre-skip and, for other codecs, the packets
-/// libavcodec decodes without output before the first frame (Vorbis),
-/// counted in the output sample rate. Valid after the first frame has
-/// been decoded.
+/// Number of frames dropped at the start of the stream, in the output
+/// sample rate: the initial padding, the Opus pre-skip and, for other
+/// codecs, the packets libavcodec decodes without output before the
+/// first frame (Vorbis). Valid after the first frame has been decoded.
 @property (nonatomic, readonly) UInt32 decoderDelay;
 
 @end

@@ -26,8 +26,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly) double sampleRate;
 
 /// YES if the output is encoded by the AAC encoder, which adds priming
-/// frames that the edit list has to skip. NO for AAC sources that do not
-/// signal their delay.
+/// frames that the edit list has to skip.
 @property (nonatomic, readonly) BOOL encodesAAC;
 
 /// Set when the converted track has been muxed and its edit list still

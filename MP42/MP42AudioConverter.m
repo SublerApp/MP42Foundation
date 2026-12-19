@@ -21,9 +21,6 @@
 #import <CoreAudio/CoreAudio.h>
 
 @interface MP42AudioConverter ()
-{
-    BOOL _sourceDelayUnknown;
-}
 
 @property (nonatomic, readonly) MP42AudioDecoder *decoder;
 @property (nonatomic, readonly) id<MP42AudioUnit> encoder;
@@ -43,10 +40,6 @@ MP42_OBJC_DIRECT_MEMBERS
         NSData *magicCookie = [track.importer magicCookieForTrack:track];
         AudioStreamBasicDescription asbd = [self basicDescriptorForTrack:track];
         UInt32 initialPadding = [self initialPaddingForTrack:track];
-        _sourceDelayUnknown = (track.format == kMP42AudioCodecType_MPEG4AAC ||
-                               track.format == kMP42AudioCodecType_MPEG4AAC_HE ||
-                               track.format == kMP42AudioCodecType_MPEG4AAC_HE_V2) &&
-                              ![track.importer audioTrackUsesExplicitEncoderDelay:track];
         UInt32 channelLayoutSize = sizeof(AudioChannelLayout);
         AudioChannelLayout *channelLayout = calloc(channelLayoutSize, 1);
         channelLayout->mChannelLayoutTag = track.channelLayoutTag;
@@ -147,9 +140,7 @@ MP42_OBJC_DIRECT_MEMBERS
 }
 
 - (BOOL)encodesAAC {
-    // The real delay of AAC sources that do not signal it is not known,
-    // so their edit list is kept as it is.
-    return [_encoder isKindOfClass:[MP42AudioEncoder class]] && !_sourceDelayUnknown;
+    return [_encoder isKindOfClass:[MP42AudioEncoder class]];
 }
 
 - (UInt32)decoderDelay {
