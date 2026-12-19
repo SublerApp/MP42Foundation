@@ -36,6 +36,15 @@ struct MP42DecodeContext {
     uint64_t              out_layout;
 
     int drop_samples;
+    int decoder_delay;
+
+    // Duration of the packets libavcodec decoded without any output
+    // before the first frame, for example the first Vorbis packet.
+    // Not counted when libavcodec drops the delay itself (Opus pre-skip):
+    // the packets without output are then part of the dropped frames.
+    double swallowed_seconds;
+    BOOL count_swallowed;
+    BOOL got_frame;
 
     BOOL configured;
     BOOL outputConfigured;
@@ -65,6 +74,11 @@ MP42_OBJC_DIRECT_MEMBERS
 
 @synthesize outputUnit = _outputUnit;
 @synthesize outputType = _outputType;
+
+- (UInt32)decoderDelay
+{
+    return _context ? _context->decoder_delay : 0;
+}
 
 - (instancetype)initWithAudioFormat:(AudioStreamBasicDescription)asbd
                       channelLayout:(AudioChannelLayout *)channelLayout
@@ -192,6 +206,13 @@ MP42_OBJC_DIRECT_MEMBERS
             drop_samples = initialPadding;
         }
 
+        // The libavcodec Opus decoder drops the pre-skip frames itself.
+        int libavcodec_drops = 0;
+        if (_avctx->codec_id == AV_CODEC_ID_OPUS && _avctx->delay > 0) {
+            libavcodec_drops = _avctx->delay;
+        }
+        int decoder_delay = drop_samples + libavcodec_drops;
+
         // Creates the output audio stream basic description.
         // It will be used to configure the next audio unit in the chain.
         AudioStreamBasicDescription outputFormat;
@@ -220,6 +241,8 @@ MP42_OBJC_DIRECT_MEMBERS
         _context->outputLayoutSize = &_outputLayoutSize;
         _context->matrix_encoding = matrix_encoding;
         _context->drop_samples = drop_samples;
+        _context->decoder_delay = decoder_delay;
+        _context->count_swallowed = libavcodec_drops == 0;
         _context->configured = NO;
 
         // Init the FIFOs
@@ -398,6 +421,8 @@ static int resample(MP42DecodeContext *context, AVFrame *frame, uint8_t **output
         else {
             configureDescriptors(context, frame);
         }
+        context->decoder_delay += (int)(context->swallowed_seconds * context->outputFormat->mSampleRate + 0.5);
+
         // We want float interleaved.
         context->resampler = hb_audio_resample_init(AV_SAMPLE_FMT_FLT,
                                                     context->out_layout,
@@ -500,6 +525,7 @@ static int receive_frame(MP42DecodeContext *context, MP42SampleBuffer **outSampl
     AVFrame *frame = av_frame_alloc();
     ret = avcodec_receive_frame(context->avctx, frame);
     if (!ret) {
+        context->got_frame = YES;
         uint8_t *output_data = NULL;
         int output_data_size = 0;
         ret = resample(context, frame, &output_data, &output_data_size);
@@ -554,6 +580,10 @@ static inline void enqueue(MP42AudioDecoder *self, MP42SampleBuffer *outSample)
                             _context->outputConfigured = YES;
                         }
                         enqueue(self, outSample);
+                    }
+                    if (_context->got_frame == NO && _context->count_swallowed &&
+                        sampleBuffer->timescale && sampleBuffer->duration != (uint64_t)-1) {
+                        _context->swallowed_seconds += (double)sampleBuffer->duration / sampleBuffer->timescale;
                     }
                 }
             }

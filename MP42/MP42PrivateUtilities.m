@@ -563,6 +563,74 @@ void setTrackStartOffset(MP4FileHandle fileHandle, MP4TrackId Id, NSTimeInterval
     updateMoovDuration(fileHandle);
 }
 
+/// Maps the edits of a converted audio track from the source media time line
+/// to the converted media. The decoder dropped decoderDelay frames at the start
+/// of the source and the encoder added encoderDelay priming frames at the start
+/// and encoderPadding frames at the end, so source frame s is now at
+/// s - decoderDelay + encoderDelay. Edits that start in the dropped frames start
+/// at the first converted frame. No edit plays the padding at the end, and
+/// edits that are left without any frame to play are removed.
+/// If the track has no edits, adds one that skips the priming frames.
+void mapTrackEditsToConvertedMedia(MP4FileHandle fileHandle, MP4TrackId Id,
+                                   uint64_t decoderDelay, uint64_t encoderDelay, uint64_t encoderPadding)
+{
+    uint32_t movieTimeScale = MP4GetTimeScale(fileHandle);
+    uint64_t mediaDuration = MP4GetTrackDuration(fileHandle, Id);
+    uint64_t mediaEnd = mediaDuration > encoderPadding ? mediaDuration - encoderPadding : mediaDuration;
+    uint32_t editsCount = MP4GetTrackNumberOfEdits(fileHandle, Id);
+
+    if (editsCount == 0) {
+        if (encoderDelay < mediaEnd) {
+            MP4Duration editDuration = MP4ConvertFromTrackDuration(fileHandle, Id, mediaEnd - encoderDelay, movieTimeScale);
+            MP4AddTrackEdit(fileHandle, Id, MP4_INVALID_EDIT_ID, encoderDelay, editDuration, 0);
+        }
+    }
+    else {
+        uint64_t editListVersion = 0;
+        MP4GetTrackIntegerProperty(fileHandle, Id, "edts.elst.version", &editListVersion);
+
+        // Backwards, so removing an edit does not move the edits still to map
+        for (uint32_t i = editsCount; i >= 1; i--) {
+            MP4Timestamp mediaStart = MP4GetTrackEditMediaStart(fileHandle, Id, i);
+
+            if ((editListVersion == 0 && mediaStart == ((uint32_t)-1)) ||
+                (editListVersion == 1 && mediaStart == ((uint64_t)-1))) {
+                // Empty edit
+                continue;
+            }
+
+            MP4Duration editDuration = MP4GetTrackEditDuration(fileHandle, Id, i);
+
+            if (mediaStart < decoderDelay) {
+                MP4Duration dropped = MP4ConvertFromTrackDuration(fileHandle, Id, decoderDelay - mediaStart, movieTimeScale);
+                editDuration = editDuration > dropped ? editDuration - dropped : 0;
+                mediaStart = decoderDelay;
+            }
+            mediaStart = mediaStart - decoderDelay + encoderDelay;
+
+            uint64_t editEnd = mediaStart + MP4ConvertToTrackDuration(fileHandle, Id, editDuration, movieTimeScale);
+            if (editEnd > mediaEnd) {
+                editDuration = mediaStart < mediaEnd ?
+                    MP4ConvertFromTrackDuration(fileHandle, Id, mediaEnd - mediaStart, movieTimeScale) : 0;
+            }
+
+            if (editDuration == 0) {
+                MP4DeleteTrackEdit(fileHandle, Id, i);
+                continue;
+            }
+
+            MP4SetTrackEditMediaStart(fileHandle, Id, i, mediaStart);
+            MP4SetTrackEditDuration(fileHandle, Id, i, editDuration);
+        }
+    }
+
+    // Update the duration in tkhd, the value must be the sum of the durations of all track's edits.
+    MP4SetTrackIntegerProperty(fileHandle, Id, "tkhd.duration", getTrackDuration(fileHandle, Id));
+
+    // Update the duration in mvhd.
+    updateMoovDuration(fileHandle);
+}
+
 int copyTrackEditLists (MP4FileHandle fileHandle, MP4TrackId srcTrackId, MP4TrackId dstTrackId) {
     MP4Duration trackDuration = 0;
     uint32_t i = 1, trackEditCount = MP4GetTrackNumberOfEdits(fileHandle, srcTrackId);

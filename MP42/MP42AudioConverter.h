@@ -25,6 +25,30 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly, nullable) NSData *magicCookie;
 @property (nonatomic, readonly) double sampleRate;
 
+/// YES if the output is encoded by the AAC encoder, which adds priming
+/// frames that the edit list has to skip. NO for AAC sources that do not
+/// signal their delay.
+@property (nonatomic, readonly) BOOL encodesAAC;
+
+/// Set when the converted track has been muxed and its edit list still
+/// has to be mapped to the converted media.
+@property (nonatomic, readwrite) BOOL needsEditListMapping;
+
+/// Number of priming frames the encoder added at the start of the output.
+/// Valid after the end of the stream has been encoded; 0 for encoders
+/// that do not report it.
+@property (nonatomic, readonly) UInt32 encoderDelay;
+
+/// Number of padding frames the encoder added at the end of the output.
+/// Valid after the end of the stream has been encoded.
+@property (nonatomic, readonly) UInt32 encoderPadding;
+
+/// Number of frames the decoder drops at the start of the source, in the
+/// output sample rate: the assumed codec delay of sources that do not
+/// signal it and the frames libavcodec drops itself (Opus pre-skip,
+/// first Vorbis packet).
+@property (nonatomic, readonly) UInt32 decoderDelay;
+
 NS_ASSUME_NONNULL_END
 
 @end

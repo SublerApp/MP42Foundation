@@ -21,6 +21,9 @@
 #import <CoreAudio/CoreAudio.h>
 
 @interface MP42AudioConverter ()
+{
+    BOOL _sourceDelayUnknown;
+}
 
 @property (nonatomic, readonly) MP42AudioDecoder *decoder;
 @property (nonatomic, readonly) id<MP42AudioUnit> encoder;
@@ -40,6 +43,10 @@ MP42_OBJC_DIRECT_MEMBERS
         NSData *magicCookie = [track.importer magicCookieForTrack:track];
         AudioStreamBasicDescription asbd = [self basicDescriptorForTrack:track];
         UInt32 initialPadding = [self initialPaddingForTrack:track];
+        _sourceDelayUnknown = (track.format == kMP42AudioCodecType_MPEG4AAC ||
+                               track.format == kMP42AudioCodecType_MPEG4AAC_HE ||
+                               track.format == kMP42AudioCodecType_MPEG4AAC_HE_V2) &&
+                              ![track.importer audioTrackUsesExplicitEncoderDelay:track];
         UInt32 channelLayoutSize = sizeof(AudioChannelLayout);
         AudioChannelLayout *channelLayout = calloc(channelLayoutSize, 1);
         channelLayout->mChannelLayoutTag = track.channelLayoutTag;
@@ -85,7 +92,11 @@ MP42_OBJC_DIRECT_MEMBERS
     if (track.format == kMP42AudioCodecType_MPEG4AAC ||
         track.format == kMP42AudioCodecType_MPEG4AAC_HE ||
         track.format == kMP42AudioCodecType_MPEG4AAC_HE_V2) {
-        initialPadding = 2112;
+        // AAC encoders use different delays. If the source signals its delay,
+        // keep the frames: the edit list skips exactly the signaled delay.
+        // Else assume 2112 frames, like AVFoundation does for MP4 files
+        // without a 'roll' sample group.
+        initialPadding = [track.importer audioTrackUsesExplicitEncoderDelay:track] ? 0 : 2112;
     }
     else if (track.format == kMP42AudioCodecType_AC3 ||
              track.format == kMP42AudioCodecType_EnhancedAC3) {
@@ -133,6 +144,30 @@ MP42_OBJC_DIRECT_MEMBERS
 
 - (nullable NSData *)magicCookie {
     return _encoder.magicCookie;
+}
+
+- (BOOL)encodesAAC {
+    // The real delay of AAC sources that do not signal it is not known,
+    // so their edit list is kept as it is.
+    return [_encoder isKindOfClass:[MP42AudioEncoder class]] && !_sourceDelayUnknown;
+}
+
+- (UInt32)decoderDelay {
+    return _decoder.decoderDelay;
+}
+
+- (UInt32)encoderDelay {
+    if ([_encoder isKindOfClass:[MP42AudioEncoder class]]) {
+        return ((MP42AudioEncoder *)_encoder).primeInfo.leadingFrames;
+    }
+    return 0;
+}
+
+- (UInt32)encoderPadding {
+    if ([_encoder isKindOfClass:[MP42AudioEncoder class]]) {
+        return ((MP42AudioEncoder *)_encoder).primeInfo.trailingFrames;
+    }
+    return 0;
 }
 
 - (double)sampleRate {
