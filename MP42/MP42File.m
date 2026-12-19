@@ -1231,7 +1231,10 @@ static void logCallback(MP4LogLevel loglevel, const char *fmt, va_list ap) {
 
     // Update moov atom
     updateMoovDuration(self.fileHandle);
-    updateMajorBrand(self.fileHandle, self.URL);
+
+    // A copy is written to a temporary file, take the brand from the real extension
+    NSURL *brandURL = [self.URL.pathExtension isEqualToString:@"sublertemp"] ? self.URL.URLByDeletingPathExtension : self.URL;
+    updateMajorBrand(self.fileHandle, brandURL);
 
     // Update modified tracks properties
     for (MP42Track *track in tracksToUpdate) {
