@@ -17,6 +17,7 @@
 #import "MP42RelatedItem.h"
 
 #import "mp4v2.h"
+#include <stdatomic.h>
 
 NSString * const MP4264BitData = @"MP4264BitData";
 NSString * const MP4264BitTime = @"MP4264BitTime";
@@ -85,6 +86,7 @@ static void logCallback(MP4LogLevel loglevel, const char *fmt, va_list ap) {
 @interface MP42File () <MP42MuxerDelegate> {
     NSMutableArray<__kindof MP42Track *>  *_tracks;
     NSMutableArray<MP42Track *>  *_tracksToBeDeleted;
+    _Atomic bool _cancelled;
 }
 
 @property(nonatomic, readwrite) MP42FileHandle fileHandle;
@@ -904,6 +906,7 @@ static void logCallback(MP4LogLevel loglevel, const char *fmt, va_list ap) {
 }
 
 - (void)cancel {
+    _cancelled = true;
     [self.muxer cancel];
 }
 
@@ -937,10 +940,12 @@ static void logCallback(MP4LogLevel loglevel, const char *fmt, va_list ap) {
         }
     }
 
+    _cancelled = false;
+
     if (self.hasFileRepresentation) {
         __block BOOL noErr = YES;
 
-        NSURL *sourceURL = URL;
+        NSURL *sourceURL = self.URL;
         NSURL *workURL = URL;
         NSFileManager *fileManager = [[NSFileManager alloc] init];
 
@@ -975,7 +980,19 @@ static void logCallback(MP4LogLevel loglevel, const char *fmt, va_list ap) {
 
         if (noErr) {
             self.URL = workURL;
-            success = [self updateMP4FileWithOptions:options error:outError];
+            BOOL copied = [workURL isEqualTo:URL] == NO;
+
+            if (copied == NO || _cancelled == false) {
+                success = [self updateMP4FileWithOptions:options error:outError];
+            }
+
+            // A cancelled save leaves the destination untouched
+            if (copied && _cancelled) {
+                success = NO;
+                if (outError) {
+                    *outError = [NSError errorWithDomain:NSCocoaErrorDomain code:NSUserCancelledError userInfo:nil];
+                }
+            }
 
             if ([workURL isEqualTo:URL] == NO && [workURL.pathExtension isEqualToString:@"sublertemp"])
             {
@@ -1023,6 +1040,7 @@ static void logCallback(MP4LogLevel loglevel, const char *fmt, va_list ap) {
         }
     }
     else {
+        NSURL *previousURL = self.URL;
         self.URL = URL;
 
         NSString *fileExtension = self.URL.pathExtension;
@@ -1069,6 +1087,22 @@ static void logCallback(MP4LogLevel loglevel, const char *fmt, va_list ap) {
             [self stopWriting];
 
             success = [self updateMP4FileWithOptions:options error:outError];
+
+            if (_cancelled) {
+                success = NO;
+                if (outError) {
+                    *outError = [NSError errorWithDomain:NSCocoaErrorDomain code:NSUserCancelledError userInfo:nil];
+                }
+            }
+
+            // Do not leave a cut-short file behind
+            if (success == NO) {
+                NSError *localError;
+                if ([[[NSFileManager alloc] init] removeItemAtURL:URL error:&localError] == NO) {
+                    [_logger writeErrorToLog:localError];
+                }
+                self.URL = previousURL;
+            }
         } else {
             success = NO;
             if (outError) {
