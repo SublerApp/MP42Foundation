@@ -88,25 +88,49 @@ MP42_OBJC_DIRECT_MEMBERS
     return NO;
 }
 
+// Tesseract names some traineddata files after the script or the variant
+// (chi_sim, chi_tra, srp_latn, uzb_cyrl, kmr), not after the ISO 639-2 code.
+// Returns the candidate names for a language tag, best match first.
+- (NSArray<NSString *> *)tessdataNamesForLanguage:(NSString *)language
+{
+    NSDictionary<NSString *, NSString *> *components = [NSLocale componentsFromLocaleIdentifier:language];
+    NSString *languageCode = components[NSLocaleLanguageCode];
+    NSString *scriptCode = components[NSLocaleScriptCode];
+    NSString *countryCode = components[NSLocaleCountryCode];
+
+    if ([languageCode isEqualToString:@"zh"] || [languageCode isEqualToString:@"cmn"]) {
+        BOOL traditional = scriptCode ? [scriptCode isEqualToString:@"Hant"] :
+                                        [@[@"TW", @"HK", @"MO"] containsObject:countryCode];
+        return traditional ? @[@"chi_tra", @"chi_sim"] : @[@"chi_sim", @"chi_tra"];
+    }
+
+    NSString *code = [MP42Languages.defaultManager ISO_639_2CodeForExtendedTag:language];
+
+    if ([code isEqualToString:@"kur"]) {
+        return @[@"kmr", code];
+    }
+    else if (scriptCode) {
+        return @[[NSString stringWithFormat:@"%@_%@", code, scriptCode.lowercaseString], code];
+    }
+
+    return @[code];
+}
+
 - (instancetype)initWithLanguage:(NSString *)language
 {
     if ((self = [super init])) {
-        NSString *lang = language;
+        NSString *lang = nil;
 
-        // ISO_639_2 language code required?
-        if ([language isEqualToString:@"zh-Hans"]) {
-            lang = @"chi_sim";
-        }
-        else if ([language isEqualToString:@"zh-Hant"]) {
-            lang = @"chi_tra";
-        }
-        else {
-            lang = [MP42Languages.defaultManager ISO_639_2CodeForExtendedTag:language];
+        for (NSString *name in [self tessdataNamesForLanguage:language]) {
+            if ([self tessdataAvailableForLanguage:name]) {
+                lang = name;
+                break;
+            }
         }
 
         NSURL *dataURL = [self appSupporTessdatatUrl];
         OcrEngineMode mode = OEM_TESSERACT_ONLY;
-        if (![self tessdataAvailableForLanguage:lang]) {
+        if (!lang) {
             lang = @"eng";
             mode = OEM_LSTM_ONLY;
             dataURL = nil;
