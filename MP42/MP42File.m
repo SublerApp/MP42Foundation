@@ -9,6 +9,7 @@
 #import "MP42File.h"
 #import "MP42FileImporter.h"
 #import "MP42Muxer.h"
+#import "MP42AudioConverter.h"
 #import "MP42PrivateUtilities.h"
 #import "MP42Languages.h"
 #import "MP42Track+Private.h"
@@ -1178,6 +1179,19 @@ static void logCallback(MP4LogLevel loglevel, const char *fmt, va_list ap) {
                 if (outError && *outError) {
                     [_logger writeErrorToLog:*outError];
                 }
+            }
+        }
+    }
+
+    // Skip the priming frames of the tracks converted to AAC. The start offset
+    // written above is in the source time line, so map the edits afterwards.
+    for (MP42Track *track in tracksToUpdate) {
+        if ([(id)track.converter isKindOfClass:[MP42AudioConverter class]]) {
+            MP42AudioConverter *converter = (MP42AudioConverter *)track.converter;
+            if (converter.needsEditListMapping) {
+                mapTrackEditsToConvertedMedia(self.fileHandle, track.trackId, converter.decoderDelay,
+                                              converter.encoderDelay, converter.encoderPadding);
+                converter.needsEditListMapping = NO;
             }
         }
     }

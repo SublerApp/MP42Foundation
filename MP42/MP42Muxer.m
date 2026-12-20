@@ -436,7 +436,12 @@ MP42_OBJC_DIRECT_MEMBERS
                                            (uint32_t)magicCookie.length);
             }
 
-            MP4SetTrackWantsRoll(_fileHandle, dstTrackId, [importer audioTrackUsesExplicitEncoderDelay:track]);
+            // A track converted by our AAC encoder gets new priming frames,
+            // signal them with an explicit edit list.
+            BOOL encodesAAC = [(id)track.converter isKindOfClass:[MP42AudioConverter class]] &&
+                              ((MP42AudioConverter *)track.converter).encodesAAC;
+            BOOL wantsRoll = encodesAAC ? YES : [importer audioTrackUsesExplicitEncoderDelay:track];
+            MP4SetTrackWantsRoll(_fileHandle, dstTrackId, wantsRoll);
 
             [importer setActiveTrack:track];
         }
@@ -785,8 +790,16 @@ MP42_OBJC_DIRECT_MEMBERS
     // Stop the importers and clean ups
     if (!_cancelled) {
         for (MP42FileImporter *importerHelper in trackImportersArray) {
-            for (MP42Track *track in importerHelper.outputsTracks)
+            for (MP42Track *track in importerHelper.outputsTracks) {
                 [importerHelper cleanUp:track fileHandle:_fileHandle];
+
+                // MP42File maps the edit list after it has written
+                // the start offset of the source track.
+                if ([(id)track.converter isKindOfClass:[MP42AudioConverter class]] &&
+                    ((MP42AudioConverter *)track.converter).encodesAAC) {
+                    ((MP42AudioConverter *)track.converter).needsEditListMapping = YES;
+                }
+            }
         }
     }
 }

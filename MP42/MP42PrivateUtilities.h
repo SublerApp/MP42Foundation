@@ -57,6 +57,8 @@ MP4Duration getTrackDuration(MP4FileHandle fileHandle, MP4TrackId trackId);
 
 double getTrackStartOffset(MP4FileHandle fileHandle, MP4TrackId Id);
 void setTrackStartOffset(MP4FileHandle fileHandle, MP4TrackId Id, double offset);
+void mapTrackEditsToConvertedMedia(MP4FileHandle fileHandle, MP4TrackId Id,
+                                   uint64_t decoderDelay, uint64_t encoderDelay, uint64_t encoderPadding);
 int copyTrackEditLists (MP4FileHandle fileHandle, MP4TrackId srcTrackId, MP4TrackId dstTrackId);
 
 NSError * MP42Error(NSString *description, NSString* recoverySuggestion, NSInteger code);

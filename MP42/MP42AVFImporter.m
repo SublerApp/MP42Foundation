@@ -1538,6 +1538,13 @@ MP42_OBJC_DIRECT_MEMBERS
         int64_t offset = editsConstructor.minOffset < 0 ? editsConstructor.minOffset : 0;
         int64_t offset2 = editsConstructor.minOffset > 0 && timeRange.start.value == 0 ? editsConstructor.minOffset : 0;
         MP4Timestamp startTime = timeRange.start.value == -1 ? -1 : timeRange.start.value - offset + offset2;
+
+        // An audio track converted to a lower sample rate has a different time scale
+        uint32_t trackTimeScale = MP4GetTrackTimeScale(fileHandle, trackId);
+        if (track.mediaType == kMP42MediaType_Audio && track.conversionSettings &&
+            startTime != (MP4Timestamp)-1 && helper->timescale > 0 && trackTimeScale != (uint32_t)helper->timescale) {
+            startTime = (startTime * trackTimeScale + helper->timescale / 2) / helper->timescale;
+        }
         
         MP4AddTrackEdit(fileHandle, trackId, MP4_INVALID_EDIT_ID,
                         startTime,
