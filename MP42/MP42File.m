@@ -17,6 +17,7 @@
 #import "MP42RelatedItem.h"
 
 #import "mp4v2.h"
+#include <stdatomic.h>
 
 NSString * const MP4264BitData = @"MP4264BitData";
 NSString * const MP4264BitTime = @"MP4264BitTime";
@@ -24,6 +25,13 @@ NSString * const MP42GenerateChaptersPreviewTrack = @"MP42ChaptersPreview";
 NSString * const MP42ChaptersPreviewPosition = @"MP42ChaptersPreviewPosition";
 NSString * const MP42CustomChaptersPreviewTrack = @"MP42CustomChaptersPreview";
 NSString * const MP42ForceHvc1 = @"MP42ForceHvc1";
+
+static NSError *MP42WriteError(void)
+{
+    return MP42Error(MP42LocalizedString(@"The file could not be saved.", @"error message"),
+                     MP42LocalizedString(@"An error occurred while writing the file. Check that the destination disk has enough free space and is still connected.", @"error message"),
+                     103);
+}
 
 /**
  *  MP42Status
@@ -78,6 +86,7 @@ static void logCallback(MP4LogLevel loglevel, const char *fmt, va_list ap) {
 @interface MP42File () <MP42MuxerDelegate> {
     NSMutableArray<__kindof MP42Track *>  *_tracks;
     NSMutableArray<MP42Track *>  *_tracksToBeDeleted;
+    _Atomic bool _cancelled;
 }
 
 @property(nonatomic, readwrite) MP42FileHandle fileHandle;
@@ -897,6 +906,7 @@ static void logCallback(MP4LogLevel loglevel, const char *fmt, va_list ap) {
 }
 
 - (void)cancel {
+    _cancelled = true;
     [self.muxer cancel];
 }
 
@@ -930,12 +940,16 @@ static void logCallback(MP4LogLevel loglevel, const char *fmt, va_list ap) {
         }
     }
 
+    _cancelled = false;
+
     if (self.hasFileRepresentation) {
         __block BOOL noErr = YES;
 
-        NSURL *sourceURL = URL;
+        NSURL *sourceURL = self.URL;
         NSURL *workURL = URL;
         NSFileManager *fileManager = [[NSFileManager alloc] init];
+
+        __block NSError *copyError = nil;
 
         if (![self.URL isEqualTo:URL]) {
             __block _Atomic int32_t done = 0;
@@ -949,6 +963,7 @@ static void logCallback(MP4LogLevel loglevel, const char *fmt, va_list ap) {
                 NSError *localError;
                 noErr = [fileManager copyItemAtURL:self.URL toURL:workURL error:&localError];
                 if (!noErr && localError) {
+                    copyError = localError;
                     [_logger writeErrorToLog:localError];
                 }
                 done = 1;
@@ -965,7 +980,19 @@ static void logCallback(MP4LogLevel loglevel, const char *fmt, va_list ap) {
 
         if (noErr) {
             self.URL = workURL;
-            success = [self updateMP4FileWithOptions:options error:outError];
+            BOOL copied = [workURL isEqualTo:URL] == NO;
+
+            if (copied == NO || _cancelled == false) {
+                success = [self updateMP4FileWithOptions:options error:outError];
+            }
+
+            // A cancelled save leaves the destination untouched
+            if (copied && _cancelled) {
+                success = NO;
+                if (outError) {
+                    *outError = [NSError errorWithDomain:NSCocoaErrorDomain code:NSUserCancelledError userInfo:nil];
+                }
+            }
 
             if ([workURL isEqualTo:URL] == NO && [workURL.pathExtension isEqualToString:@"sublertemp"])
             {
@@ -996,14 +1023,24 @@ static void logCallback(MP4LogLevel loglevel, const char *fmt, va_list ap) {
         }
         else {
             success = NO;
+
+            // The copy failed, for example because the disk is full:
+            // remove the partial copy and report why it failed
+            [fileManager removeItemAtURL:workURL error:NULL];
+
             if (outError) {
-                *outError = MP42Error(MP42LocalizedString(@"The file could not be saved.", @"error message"),
-                                      MP42LocalizedString(@"You do not have sufficient permissions for this operation.", @"error message"), 101);
-                [_logger writeErrorToLog:*outError];
+                if (copyError) {
+                    *outError = copyError;
+                } else {
+                    *outError = MP42Error(MP42LocalizedString(@"The file could not be saved.", @"error message"),
+                                          MP42LocalizedString(@"You do not have sufficient permissions for this operation.", @"error message"), 101);
+                    [_logger writeErrorToLog:*outError];
+                }
             }
         }
     }
     else {
+        NSURL *previousURL = self.URL;
         self.URL = URL;
 
         NSString *fileExtension = self.URL.pathExtension;
@@ -1050,6 +1087,22 @@ static void logCallback(MP4LogLevel loglevel, const char *fmt, va_list ap) {
             [self stopWriting];
 
             success = [self updateMP4FileWithOptions:options error:outError];
+
+            if (_cancelled) {
+                success = NO;
+                if (outError) {
+                    *outError = [NSError errorWithDomain:NSCocoaErrorDomain code:NSUserCancelledError userInfo:nil];
+                }
+            }
+
+            // Do not leave a cut-short file behind
+            if (success == NO) {
+                NSError *localError;
+                if ([[[NSFileManager alloc] init] removeItemAtURL:URL error:&localError] == NO) {
+                    [_logger writeErrorToLog:localError];
+                }
+                self.URL = previousURL;
+            }
         } else {
             success = NO;
             if (outError) {
@@ -1143,7 +1196,7 @@ static void logCallback(MP4LogLevel loglevel, const char *fmt, va_list ap) {
     }
 
     [self.muxer setup:outError];
-    [self.muxer work];
+    BOOL muxed = [self.muxer work];
     self.muxer = nil;
 
     // Remove the unsupported tracks from the array of the tracks
@@ -1167,9 +1220,21 @@ static void logCallback(MP4LogLevel loglevel, const char *fmt, va_list ap) {
 #endif
     [self.importers removeAllObjects];
 
+    if (!muxed) {
+        [self stopWriting];
+        if (outError) {
+            *outError = MP42WriteError();
+            [_logger writeErrorToLog:*outError];
+        }
+        return NO;
+    }
+
     // Update moov atom
     updateMoovDuration(self.fileHandle);
-    updateMajorBrand(self.fileHandle, self.URL);
+
+    // A copy is written to a temporary file, take the brand from the real extension
+    NSURL *brandURL = [self.URL.pathExtension isEqualToString:@"sublertemp"] ? self.URL.URLByDeletingPathExtension : self.URL;
+    updateMajorBrand(self.fileHandle, brandURL);
 
     // Update modified tracks properties
     for (MP42Track *track in tracksToUpdate) {
@@ -1188,9 +1253,14 @@ static void logCallback(MP4LogLevel loglevel, const char *fmt, va_list ap) {
     // Close the mp4 file handle
     if (![self stopWriting]) {
         if (outError) {
-            *outError = MP42Error(MP42LocalizedString(@"File excedes 4 GB.", @"error message"),
-                                  MP42LocalizedString(@"The file is bigger than 4 GB, but it was created with 32bit data chunk offset.\nSelect 64bit data chunk offset in the save panel.", @"error message"),
-                                  102);
+            unsigned long long fileSize = [[NSFileManager.defaultManager attributesOfItemAtPath:self.URL.path error:NULL] fileSize];
+            if (fileSize > UINT32_MAX && ![options[MP4264BitData] boolValue]) {
+                *outError = MP42Error(MP42LocalizedString(@"File excedes 4 GB.", @"error message"),
+                                      MP42LocalizedString(@"The file is bigger than 4 GB, but it was created with 32bit data chunk offset.\nSelect 64bit data chunk offset in the save panel.", @"error message"),
+                                      102);
+            } else {
+                *outError = MP42WriteError();
+            }
             [_logger writeErrorToLog:*outError];
         }
         return NO;

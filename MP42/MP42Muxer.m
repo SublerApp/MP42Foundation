@@ -36,7 +36,7 @@ MP42_OBJC_DIRECT_MEMBERS
     NSDictionary<NSString *, id> *_options;
 
     dispatch_semaphore_t _setupDone;
-    int32_t              _cancelled;
+    int32_t              _writeFailed;
     _Atomic bool      _readingCancelled;
 }
 
@@ -667,10 +667,10 @@ MP42_OBJC_DIRECT_MEMBERS
     return YES;
 }
 
-- (void)work
+- (BOOL)work
 {
     if (!_activeTracks.count) {
-        return;
+        return YES;
     }
 
     NSArray<MP42FileImporter *> *trackImportersArray = self.fileImporters;
@@ -724,13 +724,13 @@ MP42_OBJC_DIRECT_MEMBERS
                                                  (sampleBuffer->flags & MP42SampleBufferFlagIsSync) != 0);
                         }
                         if (!err) {
-                            _cancelled = YES;
+                            _writeFailed = YES;
                         }
                     }
                 }
             }
 
-            if (_cancelled) {
+            if (_writeFailed) {
                 break;
             }
 
@@ -783,12 +783,14 @@ MP42_OBJC_DIRECT_MEMBERS
     }
 
     // Stop the importers and clean ups
-    if (!_cancelled) {
+    if (!_writeFailed) {
         for (MP42FileImporter *importerHelper in trackImportersArray) {
             for (MP42Track *track in importerHelper.outputsTracks)
                 [importerHelper cleanUp:track fileHandle:_fileHandle];
         }
     }
+
+    return !_writeFailed;
 }
 
 - (void)cancel

@@ -28,7 +28,8 @@ MP42_OBJC_DIRECT_MEMBERS
 - (void)addTrack:(MP42Track *)track;
 
 - (BOOL)setup:(NSError * __autoreleasing *)outError;
-- (void)work;
+/// Muxes the samples. Returns NO if a sample could not be written.
+- (BOOL)work;
 - (void)cancel;
 
 @end
